@@ -1,0 +1,6 @@
+{
+  "name": "NetKelola",
+  "description": "Aplikasi manajemen usaha WiFi dengan login username/password, isolasi data Member, pengajuan putus/sambung jaringan, bukti transfer, cetak nota, laporan keuangan, dan pengaturan profil perusahaan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

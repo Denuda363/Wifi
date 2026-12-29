@@ -1,0 +1,274 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-emerald-brand: #059669;
+  --color-emerald-brand-hover: #047857;
+  --color-emerald-brand-soft: #ecfdf5;
+}
+
+:root {
+  --canvas: #f8fafc;
+  --surface: #ffffff;
+  --border-subtle: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent: #059669;
+  --accent-hover: #047857;
+  --accent-soft: #ecfdf5;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--canvas);
+    color: var(--text-primary);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: var(--accent);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth subtle scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Login security cooldown animations */
+@keyframes login-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes login-sonar-wave {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@keyframes login-signal-scan {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes login-tick-pop {
+  0% {
+    transform: scale(1.22);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes login-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20%, 60% {
+    transform: translateX(-6px);
+  }
+  40%, 80% {
+    transform: translateX(6px);
+  }
+}
+
+@keyframes login-orbit-dot {
+  0% {
+    transform: rotate(0deg) translateX(46px) rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg) translateX(46px) rotate(-360deg);
+  }
+}
+
+.anim-radar-spin {
+  animation: login-radar-spin 3.2s linear infinite;
+  transform-origin: center;
+}
+
+.anim-sonar-1 {
+  animation: login-sonar-wave 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.anim-sonar-2 {
+  animation: login-sonar-wave 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite 0.8s;
+}
+
+.anim-sonar-3 {
+  animation: login-sonar-wave 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite 1.6s;
+}
+
+.anim-signal-scan {
+  animation: login-signal-scan 1.9s ease-in-out infinite;
+}
+
+.anim-tick-pop {
+  animation: login-tick-pop 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.anim-login-shake {
+  animation: login-shake 0.38s ease-in-out;
+}
+
+.anim-orbit-dot {
+  animation: login-orbit-dot 4.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-radar-spin,
+  .anim-sonar-1,
+  .anim-sonar-2,
+  .anim-sonar-3,
+  .anim-signal-scan,
+  .anim-tick-pop,
+  .anim-login-shake,
+  .anim-orbit-dot {
+    animation: none !important;
+  }
+}
+
+/* Print / Export PDF executive document styling */
+@page {
+  size: A4;
+  margin: 12mm 11mm;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  /* Ensure fixed sidebar padding does not push printed page right */
+  .lg\:pl-64 {
+    padding-left: 0 !important;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-modal-backdrop {
+    position: static !important;
+    display: block !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .print-receipt-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .print-receipt-sheet > div,
+  .print-scroll-visible {
+    overflow: visible !important;
+    max-height: none !important;
+    padding: 0 !important;
+  }
+
+  .print-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
+
+  table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-row-group;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
