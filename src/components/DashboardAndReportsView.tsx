@@ -104,7 +104,7 @@ export function DashboardAndReportsView({
       </div>
 
       {/* 4 KPI Strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="nk-kpi-stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="text-xs font-medium text-slate-500">Pemasukan Bulan Ini</div>
           <div className="mt-2 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">

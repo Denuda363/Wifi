@@ -702,3 +702,120 @@ export interface AccountingReportData {
   }>;
 }
 
+export type ActivityLogCategory =
+  | 'auth'
+  | 'customer'
+  | 'payment'
+  | 'expense'
+  | 'network'
+  | 'member'
+  | 'package'
+  | 'company'
+  | 'report'
+  | 'message'
+  | 'system'
+  | 'developer';
+
+export interface ActivityLogItem {
+  id: string;
+  timestamp: string;
+  category: ActivityLogCategory;
+  action: string;
+  actorId: string | null;
+  actorName: string;
+  actorUsername: string;
+  actorRole: UserRole | 'developer' | 'system' | 'anonymous';
+  targetType: string | null;
+  targetId: string | null;
+  targetLabel: string | null;
+  description: string;
+  status: 'success' | 'warning' | 'error';
+  ip: string;
+  deviceSummary: string;
+  metadata?: Record<string, unknown>;
+}
+
+export type ErrorLogLevel = 'error' | 'warn' | 'fatal';
+export type ErrorLogSource = 'server' | 'client';
+
+export interface ErrorLogItem {
+  id: string;
+  timestamp: string;
+  level: ErrorLogLevel;
+  source: ErrorLogSource;
+  message: string;
+  stack: string | null;
+  route: string | null;
+  method: string | null;
+  statusCode: number | null;
+  actorUsername: string | null;
+  ip: string;
+  deviceSummary: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface DevAuthStatusResponse {
+  needsSetup: boolean;
+  envConfigured: boolean;
+  hasSuperUser: boolean;
+}
+
+export interface DevDashboardData {
+  server: {
+    uptimeSeconds: number;
+    startedAt: string;
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+    pid: number;
+    memory: {
+      rssBytes: number;
+      heapUsedBytes: number;
+      heapTotalBytes: number;
+      externalBytes: number;
+    };
+    dbSizeBytes: number;
+    envMode: string;
+    vapidReady: boolean;
+    devAccountSource: 'env' | 'db';
+    devAccountLastLoginAt: string | null;
+  };
+  counts: {
+    users: number;
+    superUsers: number;
+    members: number;
+    packages: number;
+    customers: number;
+    customerRequests: number;
+    payments: number;
+    expenses: number;
+    networkRequests: number;
+    networkLogs: number;
+    memberReports: number;
+    messages: number;
+    notifications: number;
+    pushSubscriptions: number;
+    activityLogs: number;
+    errorLogs: number;
+  };
+  apiMetrics: {
+    totalRequests: number;
+    status2xx: number;
+    status4xx: number;
+    status5xx: number;
+    avgLatencyMs: number;
+    maxLatencyMs: number;
+    lastRequestAt: string | null;
+  };
+  errorBreakdown: {
+    total: number;
+    fatal: number;
+    error: number;
+    warn: number;
+    server: number;
+    client: number;
+  };
+  activeSessions: {
+    developerSessions: number;
+  };
+}

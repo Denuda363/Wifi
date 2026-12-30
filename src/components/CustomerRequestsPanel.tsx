@@ -208,7 +208,7 @@ export function CustomerRequestsPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 w-fit">
+      <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5">
         {filterTabs.map((tab) => (
           <button
             key={tab.key}

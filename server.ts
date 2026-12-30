@@ -4,9 +4,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import * as webpush from 'web-push';
 import type {
   AccountingMonthlyTrend,
   AccountingReportData,
+  ActivityLogCategory,
+  ActivityLogItem,
   BankAccount,
   BillingStatus,
   ChartOfAccountItem,
@@ -17,7 +20,11 @@ import type {
   CustomerRequestView,
   CustomerView,
   DashboardData,
+  DevDashboardData,
   DirectMessageItem,
+  ErrorLogItem,
+  ErrorLogLevel,
+  ErrorLogSource,
   ExpenseView,
   IncomeStatementLine,
   JournalEntryGroup,
@@ -59,6 +66,7 @@ const DATA_DIR = path.resolve(__dirname, 'data');
 const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 const DB_FILE = path.resolve(DATA_DIR, 'db.json');
 const VAULT_KEY_FILE = path.resolve(DATA_DIR, '.vault.key');
+const VAPID_KEYS_FILE = path.resolve(DATA_DIR, '.vapid.json');
 
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -224,6 +232,29 @@ function getAccountMeta(code: string): ChartOfAccountItem {
   return CHART_OF_ACCOUNTS.find((a) => a.code === code) || CHART_OF_ACCOUNTS[CHART_OF_ACCOUNTS.length - 1];
 }
 
+interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent: string;
+  isStandalone: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DevAccountRecord {
+  username: string;
+  passwordSalt: string;
+  passwordHash: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+  overridesEnv?: boolean;
+}
+
 interface DatabaseSchema {
   version: number;
   counters: {
@@ -244,6 +275,10 @@ interface DatabaseSchema {
   memberReports: MemberReportRecord[];
   messages: DirectMessageItem[];
   notifications: NotificationItem[];
+  pushSubscriptions: PushSubscriptionRecord[];
+  devAccount: DevAccountRecord | null;
+  activityLogs: ActivityLogItem[];
+  errorLogs: ErrorLogItem[];
 }
 
 function ensureDirs(): void {
@@ -312,6 +347,10 @@ function createInitialDb(): DatabaseSchema {
     memberReports: [],
     messages: [],
     notifications: [],
+    pushSubscriptions: [],
+    devAccount: null,
+    activityLogs: [],
+    errorLogs: [],
   };
 }
 
@@ -350,6 +389,21 @@ function loadDb(): DatabaseSchema {
       memberReports: Array.isArray(parsed.memberReports) ? parsed.memberReports : [],
       messages: Array.isArray(parsed.messages) ? parsed.messages : [],
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      pushSubscriptions: Array.isArray(parsed.pushSubscriptions) ? parsed.pushSubscriptions : [],
+      devAccount:
+        parsed.devAccount &&
+        typeof parsed.devAccount === 'object' &&
+        typeof parsed.devAccount.username === 'string' &&
+        typeof parsed.devAccount.passwordHash === 'string' &&
+        typeof parsed.devAccount.passwordSalt === 'string'
+          ? parsed.devAccount
+          : null,
+      activityLogs: Array.isArray(parsed.activityLogs)
+        ? parsed.activityLogs.filter(
+            (a) => a && a.category !== 'developer' && a.actorRole !== 'developer'
+          )
+        : [],
+      errorLogs: Array.isArray(parsed.errorLogs) ? parsed.errorLogs : [],
     };
   } catch (err) {
     console.error('Failed to read database file, starting fresh:', err);
@@ -783,14 +837,113 @@ function getCompanyPublic(): CompanyProfile {
   };
 }
 
+interface VapidKeyPair {
+  publicKey: string;
+  privateKey: string;
+}
+
+function loadOrCreateVapidKeys(): VapidKeyPair {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+  ensureDirs();
+  if (fs.existsSync(VAPID_KEYS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_KEYS_FILE, 'utf8')) as Partial<VapidKeyPair>;
+      if (typeof parsed.publicKey === 'string' && typeof parsed.privateKey === 'string' && parsed.publicKey && parsed.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+      }
+    } catch {
+      // Regenerate below if unreadable
+    }
+  }
+  const generated = webpush.generateVAPIDKeys();
+  const pair: VapidKeyPair = { publicKey: generated.publicKey, privateKey: generated.privateKey };
+  try {
+    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(pair, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch (err) {
+    console.warn('Could not persist VAPID keys to disk:', err);
+  }
+  return pair;
+}
+
+const VAPID_KEYS = loadOrCreateVapidKeys();
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:notifikasi@netkelola.local';
+try {
+  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_KEYS.publicKey, VAPID_KEYS.privateKey);
+} catch (err) {
+  console.warn('Failed to initialize web-push VAPID details:', err);
+}
+
+function isValidPushEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== 'string' || endpoint.length < 12 || endpoint.length > 2048) return false;
+  try {
+    const parsed = new URL(endpoint);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+async function sendWebPushToUser(
+  userId: string,
+  payload: { title: string; body: string; kind: NotificationItem['kind']; tag: string; url?: string }
+): Promise<void> {
+  const targets = db.pushSubscriptions.filter((s) => s.userId === userId);
+  if (targets.length === 0) return;
+
+  const unreadCount = db.notifications.filter((n) => n.userId === userId && !n.isRead).length;
+  const serialized = JSON.stringify({
+    title: payload.title,
+    body: payload.body,
+    kind: payload.kind,
+    tag: payload.tag,
+    url: payload.url || '/',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    unreadCount,
+  });
+
+  const staleIds = new Set<string>();
+  await Promise.all(
+    targets.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+          },
+          serialized,
+          { TTL: 24 * 60 * 60, urgency: 'high' }
+        );
+      } catch (err: unknown) {
+        const statusCode =
+          typeof err === 'object' && err !== null && 'statusCode' in err
+            ? Number((err as { statusCode?: number }).statusCode)
+            : 0;
+        if (statusCode === 404 || statusCode === 410) {
+          staleIds.add(sub.id);
+        }
+      }
+    })
+  );
+
+  if (staleIds.size > 0) {
+    db.pushSubscriptions = db.pushSubscriptions.filter((s) => !staleIds.has(s.id));
+    saveDb();
+  }
+}
+
 function addNotification(
   userId: string,
   title: string,
   message: string,
   kind: NotificationItem['kind'],
   relatedCustomerId?: string
-): void {
-  db.notifications.unshift({
+): NotificationItem {
+  const item: NotificationItem = {
     id: crypto.randomUUID(),
     userId,
     title: title.slice(0, 120),
@@ -799,10 +952,19 @@ function addNotification(
     relatedCustomerId,
     isRead: false,
     createdAt: new Date().toISOString(),
-  });
+  };
+  db.notifications.unshift(item);
   if (db.notifications.length > 500) {
     db.notifications = db.notifications.slice(0, 500);
   }
+  void sendWebPushToUser(userId, {
+    title: item.title,
+    body: item.message,
+    kind: item.kind,
+    tag: `nk-${item.id}`,
+    url: '/',
+  }).catch(() => null);
+  return item;
 }
 
 function saveBase64Image(
@@ -904,6 +1066,310 @@ declare global {
   }
 }
 
+const SERVER_STARTED_AT = new Date().toISOString();
+const ACTIVITY_LOG_LIMIT = 2000;
+const ERROR_LOG_LIMIT = 500;
+const SENSITIVE_META_KEY_RE =
+  /password|token|authorization|secret|cookie|vault|apikey|api_key|credential|p256dh|authkey|privatekey/i;
+
+function sanitizeLogMeta(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (depth > 3) return '[trimmed]';
+  if (typeof value === 'string') {
+    return value.length > 360 ? `${value.slice(0, 360)}…` : value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 20).map((item) => sanitizeLogMeta(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>).slice(0, 30)) {
+      if (SENSITIVE_META_KEY_RE.test(k)) {
+        out[k] = '[disembunyikan]';
+      } else {
+        out[k] = sanitizeLogMeta(v, depth + 1);
+      }
+    }
+    return out;
+  }
+  return String(value).slice(0, 120);
+}
+
+function getClientIp(req?: express.Request | null): string {
+  if (!req) return 'system';
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim().slice(0, 64);
+  }
+  return String(req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function parseUserAgentSummary(uaRaw?: string | null): string {
+  const ua = String(uaRaw || '');
+  if (!ua) return 'Tidak diketahui';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+  else if (/curl\//i.test(ua)) browser = 'curl';
+
+  let os = 'Perangkat';
+  if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone/i.test(ua)) os = 'iPhone (iOS)';
+  else if (/iPad/i.test(ua)) os = 'iPad (iPadOS)';
+  else if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+  return `${browser} · ${os}`;
+}
+
+function logActivity(params: {
+  category: ActivityLogCategory;
+  action: string;
+  description: string;
+  req?: express.Request;
+  actor?: UserRecord | null;
+  actorOverride?: {
+    id?: string | null;
+    name: string;
+    username: string;
+    role: UserRole | 'developer' | 'system' | 'anonymous';
+  };
+  targetType?: string | null;
+  targetId?: string | null;
+  targetLabel?: string | null;
+  status?: 'success' | 'warning' | 'error';
+  metadata?: Record<string, unknown>;
+  persist?: boolean;
+}): ActivityLogItem {
+  const actorInfo = params.actorOverride
+    ? {
+        id: params.actorOverride.id ?? null,
+        name: params.actorOverride.name,
+        username: params.actorOverride.username,
+        role: params.actorOverride.role,
+      }
+    : params.actor
+    ? {
+        id: params.actor.id,
+        name: params.actor.fullName,
+        username: params.actor.username,
+        role: params.actor.role,
+      }
+    : params.req?.user
+    ? {
+        id: params.req.user.id,
+        name: params.req.user.fullName,
+        username: params.req.user.username,
+        role: params.req.user.role,
+      }
+    : {
+        id: null,
+        name: 'Sistem / Publik',
+        username: 'system',
+        role: 'anonymous' as const,
+      };
+
+  const entry: ActivityLogItem = {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    category: params.category,
+    action: cleanText(params.action, 80),
+    actorId: actorInfo.id,
+    actorName: cleanText(actorInfo.name, 80),
+    actorUsername: cleanText(actorInfo.username, 64),
+    actorRole: actorInfo.role,
+    targetType: params.targetType ? cleanText(params.targetType, 40) : null,
+    targetId: params.targetId ? cleanText(params.targetId, 80) : null,
+    targetLabel: params.targetLabel ? cleanText(params.targetLabel, 120) : null,
+    description: cleanText(params.description, 420),
+    status: params.status || 'success',
+    ip: getClientIp(params.req),
+    deviceSummary: parseUserAgentSummary(params.req?.headers?.['user-agent'] as string | undefined),
+    metadata: params.metadata
+      ? (sanitizeLogMeta(params.metadata) as Record<string, unknown>)
+      : undefined,
+  };
+
+  db.activityLogs.unshift(entry);
+  if (db.activityLogs.length > ACTIVITY_LOG_LIMIT) {
+    db.activityLogs.length = ACTIVITY_LOG_LIMIT;
+  }
+  if (params.persist) {
+    try {
+      saveDb();
+    } catch {
+      // Never break business flow if audit flush fails
+    }
+  }
+  return entry;
+}
+
+function logError(params: {
+  level?: ErrorLogLevel;
+  source: ErrorLogSource;
+  message: string;
+  stack?: string | null;
+  route?: string | null;
+  method?: string | null;
+  statusCode?: number | null;
+  req?: express.Request;
+  actorUsername?: string | null;
+  deviceSummary?: string;
+  metadata?: Record<string, unknown>;
+  persist?: boolean;
+}): ErrorLogItem {
+  const entry: ErrorLogItem = {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    level: params.level || 'error',
+    source: params.source,
+    message: String(params.message || 'Unknown error').slice(0, 600),
+    stack: params.stack ? String(params.stack).slice(0, 4000) : null,
+    route: params.route ? String(params.route).slice(0, 200) : null,
+    method: params.method ? String(params.method).slice(0, 16) : null,
+    statusCode: typeof params.statusCode === 'number' ? params.statusCode : null,
+    actorUsername: params.actorUsername
+      ? cleanText(params.actorUsername, 64)
+      : params.req?.user?.username || null,
+    ip: getClientIp(params.req),
+    deviceSummary:
+      params.deviceSummary ||
+      parseUserAgentSummary(params.req?.headers?.['user-agent'] as string | undefined),
+    metadata: params.metadata
+      ? (sanitizeLogMeta(params.metadata) as Record<string, unknown>)
+      : undefined,
+  };
+
+  db.errorLogs.unshift(entry);
+  if (db.errorLogs.length > ERROR_LOG_LIMIT) {
+    db.errorLogs.length = ERROR_LOG_LIMIT;
+  }
+  if (params.persist !== false) {
+    try {
+      saveDb();
+    } catch {
+      // Swallow error to avoid recursive logging
+    }
+  }
+  return entry;
+}
+
+// Developer Mode session store (strictly in-memory; never persisted or logged)
+const DEV_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
+const DEV_LOGIN_MAX_ATTEMPTS = 5;
+const DEV_LOGIN_LOCKOUT_MS = 60 * 1000;
+const devSessions = new Map<
+  string,
+  { username: string; createdAt: number; expiresAt: number }
+>();
+const devLoginAttempts = new Map<
+  string,
+  { failedAttempts: number; lockedUntil: number; lastAttemptAt: number }
+>();
+const clientErrorLimiter = new Map<string, { count: number; resetAt: number }>();
+
+function getDevEnvCreds(): { username: string; password: string } | null {
+  const username = (process.env.DEV_MODE_USERNAME || '').trim().toLowerCase();
+  const password = process.env.DEV_MODE_PASSWORD || '';
+  if (username && password.length >= 6) {
+    return { username, password };
+  }
+  return null;
+}
+
+function getActiveDevAuthSource(): 'db' | 'env' | 'none' {
+  if (db.devAccount?.overridesEnv) return 'db';
+  if (getDevEnvCreds()) return 'env';
+  if (db.devAccount) return 'db';
+  return 'none';
+}
+
+function safeEqualText(a: string, b: string): boolean {
+  const ha = crypto.createHash('sha256').update(a).digest();
+  const hb = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function pruneDevSessions(now: number): void {
+  for (const [token, sess] of devSessions.entries()) {
+    if (sess.expiresAt <= now) {
+      devSessions.delete(token);
+    }
+  }
+}
+
+function issueDevSession(username: string): { token: string; expiresAt: string } {
+  const now = Date.now();
+  pruneDevSessions(now);
+  const token = crypto.randomBytes(32).toString('base64url');
+  const expiresAt = now + DEV_SESSION_TTL_MS;
+  devSessions.set(token, { username, createdAt: now, expiresAt });
+  return { token, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+function requireDevAuth(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Autentikasi Mode Developer diperlukan.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const now = Date.now();
+  pruneDevSessions(now);
+  const sess = devSessions.get(token);
+  if (!sess || sess.expiresAt <= now) {
+    res.status(401).json({ error: 'Sesi Mode Developer berakhir. Silakan login kembali.' });
+    return;
+  }
+  (req as express.Request & { devUser?: string }).devUser = sess.username;
+  next();
+}
+
+const apiTelemetry = {
+  totalRequests: 0,
+  status2xx: 0,
+  status4xx: 0,
+  status5xx: 0,
+  latencySumMs: 0,
+  latencyCount: 0,
+  maxLatencyMs: 0,
+  lastRequestAt: null as string | null,
+};
+
+process.on('unhandledRejection', (reason) => {
+  const err = reason instanceof Error ? reason : new Error(String(reason));
+  logError({
+    level: 'error',
+    source: 'server',
+    message: `Unhandled Rejection: ${err.message}`,
+    stack: err.stack || null,
+    route: 'process',
+    method: 'ASYNC',
+    persist: true,
+  });
+});
+
+process.on('uncaughtException', (err) => {
+  logError({
+    level: 'fatal',
+    source: 'server',
+    message: `Uncaught Exception: ${err.message}`,
+    stack: err.stack || null,
+    route: 'process',
+    method: 'FATAL',
+    persist: true,
+  });
+  console.error('Uncaught Exception:', err);
+});
+
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
@@ -913,6 +1379,45 @@ app.use(express.json({ limit: '10mb' }));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
+  next();
+});
+
+// Lightweight API telemetry & automatic 5xx error logging
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+  const start = Date.now();
+  res.on('finish', () => {
+    const durationMs = Math.max(0, Date.now() - start);
+    const code = res.statusCode;
+    apiTelemetry.totalRequests += 1;
+    apiTelemetry.latencySumMs += durationMs;
+    apiTelemetry.latencyCount += 1;
+    if (durationMs > apiTelemetry.maxLatencyMs) {
+      apiTelemetry.maxLatencyMs = durationMs;
+    }
+    apiTelemetry.lastRequestAt = new Date().toISOString();
+    if (code >= 200 && code < 400) apiTelemetry.status2xx += 1;
+    else if (code >= 400 && code < 500) apiTelemetry.status4xx += 1;
+    else if (code >= 500) {
+      apiTelemetry.status5xx += 1;
+      if (!(req as express.Request & { _errorLogged?: boolean })._errorLogged) {
+        logError({
+          level: 'error',
+          source: 'server',
+          message: `HTTP ${code} pada ${req.method} ${req.path}`,
+          route: req.path,
+          method: req.method,
+          statusCode: code,
+          req,
+          metadata: { durationMs },
+          persist: true,
+        });
+      }
+    }
+  });
   next();
 });
 
@@ -1009,6 +1514,17 @@ app.post('/api/auth/setup', (req, res) => {
     db.companyProfile.name = companyName;
     db.companyProfile.updatedAt = new Date().toISOString();
   }
+  logActivity({
+    category: 'auth',
+    action: 'SETUP_SUPER_USER',
+    description: `Inisialisasi pertama akun Super User @${newUser.username} untuk "${db.companyProfile.name}".`,
+    req,
+    actor: newUser,
+    targetType: 'user',
+    targetId: newUser.id,
+    targetLabel: `@${newUser.username}`,
+    metadata: { companyName: db.companyProfile.name },
+  });
   saveDb();
 
   const token = signToken(newUser);
@@ -1081,6 +1597,16 @@ app.post('/api/auth/login', (req, res) => {
     if (failedAttempts >= LOGIN_MAX_ATTEMPTS) {
       const lockedUntil = now + LOGIN_LOCKOUT_MS;
       loginAttempts.set(attemptKey, { failedAttempts: LOGIN_MAX_ATTEMPTS, lockedUntil, lastAttemptAt: now });
+      logActivity({
+        category: 'auth',
+        action: 'LOGIN_LOCKED',
+        description: `Login akun @${username} dikunci sementara 30 detik setelah 5 kali percobaan gagal.`,
+        req,
+        actorOverride: { id: user?.id || null, name: user?.fullName || username, username, role: user?.role || 'anonymous' },
+        status: 'error',
+        metadata: { failedAttempts: LOGIN_MAX_ATTEMPTS },
+        persist: true,
+      });
       res.setHeader('Retry-After', String(Math.ceil(LOGIN_LOCKOUT_MS / 1000)));
       res.status(429).json({
         error: 'Percobaan login salah mencapai batas 5 kali. Silakan tunggu 30 detik sebelum mencoba kembali.',
@@ -1095,6 +1621,16 @@ app.post('/api/auth/login', (req, res) => {
 
     loginAttempts.set(attemptKey, { failedAttempts, lockedUntil: 0, lastAttemptAt: now });
     const remainingAttempts = LOGIN_MAX_ATTEMPTS - failedAttempts;
+    logActivity({
+      category: 'auth',
+      action: 'LOGIN_FAILED',
+      description: `Percobaan login gagal untuk username @${username} (${failedAttempts}/${LOGIN_MAX_ATTEMPTS}).`,
+      req,
+      actorOverride: { id: user?.id || null, name: user?.fullName || username, username, role: user?.role || 'anonymous' },
+      status: 'warning',
+      metadata: { failedAttempts, remainingAttempts },
+      persist: true,
+    });
     res.status(401).json({
       error: `Username atau password salah. Sisa ${remainingAttempts} percobaan sebelum jeda keamanan 30 detik.`,
       failedAttempts,
@@ -1104,12 +1640,32 @@ app.post('/api/auth/login', (req, res) => {
     return;
   }
   if (!user.isActive) {
+    logActivity({
+      category: 'auth',
+      action: 'LOGIN_BLOCKED_INACTIVE',
+      description: `Percobaan login ke akun nonaktif @${user.username}.`,
+      req,
+      actor: user,
+      status: 'warning',
+      persist: true,
+    });
     res.status(403).json({ error: 'Akun ini sedang dinonaktifkan oleh Super User.' });
     return;
   }
 
   // Reset counter on successful login
   loginAttempts.delete(attemptKey);
+  logActivity({
+    category: 'auth',
+    action: 'LOGIN_SUCCESS',
+    description: `${user.fullName} (@${user.username}) berhasil masuk sebagai ${user.role === 'super_user' ? 'Super User' : 'Member'}.`,
+    req,
+    actor: user,
+    targetType: 'user',
+    targetId: user.id,
+    targetLabel: `@${user.username}`,
+    persist: true,
+  });
 
   const token = signToken(user);
   res.json({
@@ -1154,6 +1710,16 @@ app.post('/api/auth/change-password', requireAuth, (req, res) => {
   user.passwordHash = hash;
   user.passwordEncrypted = encryptPassword(newPassword);
   user.tokenVersion += 1;
+  logActivity({
+    category: 'auth',
+    action: 'CHANGE_PASSWORD',
+    description: `${user.fullName} (@${user.username}) memperbarui password akun sendiri.`,
+    req,
+    actor: user,
+    targetType: 'user',
+    targetId: user.id,
+    targetLabel: `@${user.username}`,
+  });
   saveDb();
 
   const token = signToken(user);
@@ -1287,6 +1853,15 @@ app.put('/api/company', requireAuth, requireSuperUser, (req, res) => {
     bankAccounts,
     updatedAt: new Date().toISOString(),
   };
+  logActivity({
+    category: 'company',
+    action: 'COMPANY_UPDATE',
+    description: `Profil perusahaan "${name}" diperbarui.`,
+    req,
+    targetType: 'company',
+    targetLabel: name,
+    metadata: { bankCount: bankAccounts.length, hasWhatsapp: Boolean(req.body?.whatsapp) },
+  });
   saveDb();
   res.json(getCompanyPublic());
 });
@@ -1301,6 +1876,14 @@ app.post('/api/company/logo', requireAuth, requireSuperUser, (req, res) => {
   db.companyProfile.logoFile = saved.filename;
   db.companyProfile.logoUrl = `/api/uploads/logo/${encodeURIComponent(saved.filename)}`;
   db.companyProfile.updatedAt = new Date().toISOString();
+  logActivity({
+    category: 'company',
+    action: 'COMPANY_LOGO_UPDATE',
+    description: 'Logo perusahaan diperbarui.',
+    req,
+    targetType: 'company',
+    targetLabel: db.companyProfile.name,
+  });
   saveDb();
   if (prevFile && prevFile !== saved.filename) {
     removeUploadedFile(prevFile);
@@ -1308,11 +1891,19 @@ app.post('/api/company/logo', requireAuth, requireSuperUser, (req, res) => {
   res.json(getCompanyPublic());
 });
 
-app.delete('/api/company/logo', requireAuth, requireSuperUser, (_req, res) => {
+app.delete('/api/company/logo', requireAuth, requireSuperUser, (req, res) => {
   const prevFile = db.companyProfile.logoFile;
   db.companyProfile.logoFile = null;
   db.companyProfile.logoUrl = null;
   db.companyProfile.updatedAt = new Date().toISOString();
+  logActivity({
+    category: 'company',
+    action: 'COMPANY_LOGO_DELETE',
+    description: 'Logo perusahaan dihapus.',
+    req,
+    targetType: 'company',
+    targetLabel: db.companyProfile.name,
+  });
   saveDb();
   removeUploadedFile(prevFile);
   res.json(getCompanyPublic());
@@ -1383,6 +1974,15 @@ app.post('/api/members', requireAuth, requireSuperUser, (req, res) => {
     createdAt: new Date().toISOString(),
   };
   db.users.push(member);
+  logActivity({
+    category: 'member',
+    action: 'MEMBER_CREATE',
+    description: `Menambahkan akun Member baru: ${member.fullName} (@${member.username}).`,
+    req,
+    targetType: 'member',
+    targetId: member.id,
+    targetLabel: `${member.fullName} (@${member.username})`,
+  });
   saveDb();
   res.status(201).json(toUserPublic(member));
 });
@@ -1412,6 +2012,7 @@ app.put('/api/members/:id', requireAuth, requireSuperUser, (req, res) => {
   }
 
   const statusChangedToInactive = member.isActive && !isActive;
+  const prevStatus = member.isActive;
   member.username = username;
   member.fullName = fullName;
   member.phone = phone;
@@ -1419,6 +2020,16 @@ app.put('/api/members/:id', requireAuth, requireSuperUser, (req, res) => {
   if (statusChangedToInactive) {
     member.tokenVersion += 1;
   }
+  logActivity({
+    category: 'member',
+    action: statusChangedToInactive ? 'MEMBER_DEACTIVATE' : 'MEMBER_UPDATE',
+    description: `Memperbarui akun Member ${fullName} (@${username})${prevStatus !== isActive ? ` · Status: ${isActive ? 'Aktif' : 'Nonaktif'}` : ''}.`,
+    req,
+    targetType: 'member',
+    targetId: member.id,
+    targetLabel: `${fullName} (@${username})`,
+    metadata: { isActive, statusChanged: prevStatus !== isActive },
+  });
   saveDb();
   res.json(toUserPublic(member));
 });
@@ -1439,6 +2050,16 @@ app.post('/api/members/:id/reset-password', requireAuth, requireSuperUser, (req,
   member.passwordHash = hash;
   member.passwordEncrypted = encryptPassword(newPassword);
   member.tokenVersion += 1;
+  logActivity({
+    category: 'member',
+    action: 'MEMBER_RESET_PASSWORD',
+    description: `Mereset password akun Member ${member.fullName} (@${member.username}).`,
+    req,
+    targetType: 'member',
+    targetId: member.id,
+    targetLabel: `@${member.username}`,
+    status: 'warning',
+  });
   saveDb();
   res.json({ message: `Password akun ${member.username} berhasil direset.` });
 });
@@ -1457,6 +2078,17 @@ app.get('/api/members/:id/password', requireAuth, requireSuperUser, (req, res) =
     });
     return;
   }
+  logActivity({
+    category: 'member',
+    action: 'MEMBER_VIEW_PASSWORD',
+    description: `Membuka tampilan password tersimpan milik Member @${member.username}.`,
+    req,
+    targetType: 'member',
+    targetId: member.id,
+    targetLabel: `@${member.username}`,
+    status: 'warning',
+    persist: true,
+  });
   res.json({ username: member.username, password: decrypted });
 });
 
@@ -1476,6 +2108,17 @@ app.delete('/api/members/:id', requireAuth, requireSuperUser, (req, res) => {
   }
   db.users.splice(idx, 1);
   db.notifications = db.notifications.filter((n) => n.userId !== target.id);
+  db.pushSubscriptions = db.pushSubscriptions.filter((s) => s.userId !== target.id);
+  logActivity({
+    category: 'member',
+    action: 'MEMBER_DELETE',
+    description: `Menghapus akun Member ${target.fullName} (@${target.username}).`,
+    req,
+    targetType: 'member',
+    targetId: target.id,
+    targetLabel: `${target.fullName} (@${target.username})`,
+    status: 'warning',
+  });
   saveDb();
   res.json({ message: 'Akun Member berhasil dihapus.' });
 });
@@ -1521,6 +2164,16 @@ app.post('/api/packages', requireAuth, requireSuperUser, (req, res) => {
     createdAt: new Date().toISOString(),
   };
   db.packages.push(pkg);
+  logActivity({
+    category: 'package',
+    action: 'PACKAGE_CREATE',
+    description: `Menambahkan paket WiFi "${pkg.name}" (${pkg.speedMbps} Mbps · Rp ${pkg.price.toLocaleString('id-ID')}).`,
+    req,
+    targetType: 'package',
+    targetId: pkg.id,
+    targetLabel: pkg.name,
+    metadata: { speedMbps: pkg.speedMbps, price: pkg.price },
+  });
   saveDb();
   res.status(201).json(pkg);
 });
@@ -1555,6 +2208,16 @@ app.put('/api/packages/:id', requireAuth, requireSuperUser, (req, res) => {
   pkg.price = price;
   pkg.description = description;
   pkg.isActive = isActive;
+  logActivity({
+    category: 'package',
+    action: 'PACKAGE_UPDATE',
+    description: `Memperbarui paket WiFi "${pkg.name}" (${pkg.speedMbps} Mbps · Rp ${pkg.price.toLocaleString('id-ID')}).`,
+    req,
+    targetType: 'package',
+    targetId: pkg.id,
+    targetLabel: pkg.name,
+    metadata: { speedMbps: pkg.speedMbps, price: pkg.price, isActive: pkg.isActive },
+  });
   saveDb();
   res.json(pkg);
 });
@@ -1573,6 +2236,16 @@ app.delete('/api/packages/:id', requireAuth, requireSuperUser, (req, res) => {
     return;
   }
   db.packages.splice(idx, 1);
+  logActivity({
+    category: 'package',
+    action: 'PACKAGE_DELETE',
+    description: `Menghapus paket WiFi "${pkg.name}".`,
+    req,
+    targetType: 'package',
+    targetId: pkg.id,
+    targetLabel: pkg.name,
+    status: 'warning',
+  });
   saveDb();
   res.json({ message: 'Paket berhasil dihapus.' });
 });
@@ -1765,6 +2438,16 @@ app.post('/api/customers', requireAuth, requireSuperUser, (req, res) => {
   };
 
   db.customers.push(customer);
+  logActivity({
+    category: 'customer',
+    action: 'CUSTOMER_CREATE',
+    description: `Menambahkan pelanggan baru ${customer.name} (${customer.code}).`,
+    req,
+    targetType: 'customer',
+    targetId: customer.id,
+    targetLabel: `${customer.name} (${customer.code})`,
+    metadata: { dueDay: customer.dueDay, ownerId: customer.memberId, packageId: customer.packageId },
+  });
   saveDb();
   res.status(201).json(formatCustomerView(customer, getCurrentPeriod()));
 });
@@ -1841,6 +2524,16 @@ app.put('/api/customers/:id', requireAuth, requireSuperUser, (req, res) => {
   customer.installedAt = installedAt || customer.installedAt;
   customer.notes = notes;
   customer.updatedAt = new Date().toISOString();
+  logActivity({
+    category: 'customer',
+    action: 'CUSTOMER_UPDATE',
+    description: `Memperbarui data pelanggan ${customer.name} (${customer.code}).`,
+    req,
+    targetType: 'customer',
+    targetId: customer.id,
+    targetLabel: `${customer.name} (${customer.code})`,
+    metadata: { dueDay: customer.dueDay, ownerId: customer.memberId, packageId: customer.packageId },
+  });
   saveDb();
   res.json(formatCustomerView(customer, getCurrentPeriod()));
 });
@@ -1867,6 +2560,17 @@ app.delete('/api/customers/:id', requireAuth, requireSuperUser, (req, res) => {
   db.networkRequests = db.networkRequests.filter((r) => r.customerId !== customer.id);
   db.networkLogs = db.networkLogs.filter((l) => l.customerId !== customer.id);
   db.customers.splice(idx, 1);
+  logActivity({
+    category: 'customer',
+    action: 'CUSTOMER_DELETE',
+    description: `Menghapus pelanggan ${customer.name} (${customer.code}) beserta ${customerPayments.length} pembayaran terkait.`,
+    req,
+    targetType: 'customer',
+    targetId: customer.id,
+    targetLabel: `${customer.name} (${customer.code})`,
+    status: 'warning',
+    metadata: { deletedPaymentsCount: customerPayments.length },
+  });
   saveDb();
   res.json({ message: 'Pelanggan berhasil dihapus.' });
 });
@@ -1974,6 +2678,16 @@ app.post('/api/customer-requests', requireAuth, (req, res) => {
           customer.id
         );
       }
+      logActivity({
+        category: 'customer',
+        action: 'CUSTOMER_REQ_DELETE',
+        description: `${user.fullName} mengajukan hapus pelanggan ${customer.name} (${customer.code}). Alasan: ${reason}`,
+        req,
+        targetType: 'customer_request',
+        targetId: record.id,
+        targetLabel: `${customer.name} (${customer.code})`,
+        metadata: { requestType: 'hapus', reason },
+      });
       saveDb();
       res.status(201).json(formatCustomerRequestView(record));
       return;
@@ -2061,6 +2775,16 @@ app.post('/api/customer-requests', requireAuth, (req, res) => {
         customer.id
       );
     }
+    logActivity({
+      category: 'customer',
+      action: 'CUSTOMER_REQ_UPDATE',
+      description: `${user.fullName} mengajukan perubahan data pelanggan ${customer.name} (${customer.code}). Alasan: ${reason}`,
+      req,
+      targetType: 'customer_request',
+      targetId: record.id,
+      targetLabel: `${customer.name} (${customer.code})`,
+      metadata: { requestType: 'ubah', reason },
+    });
     saveDb();
     res.status(201).json(formatCustomerRequestView(record));
     return;
@@ -2138,6 +2862,16 @@ app.post('/api/customer-requests', requireAuth, (req, res) => {
       'pelanggan'
     );
   }
+  logActivity({
+    category: 'customer',
+    action: 'CUSTOMER_REQ_NEW',
+    description: `${user.fullName} mengajukan pelanggan baru "${name}".`,
+    req,
+    targetType: 'customer_request',
+    targetId: record.id,
+    targetLabel: name,
+    metadata: { requestType: 'baru', packageId, dueDay },
+  });
   saveDb();
   res.status(201).json(formatCustomerRequestView(record));
 });
@@ -2306,6 +3040,17 @@ app.post('/api/customer-requests/:id/decide', requireAuth, requireSuperUser, (re
     addNotification(record.memberId, label, desc, 'tolak', record.targetCustomerId || undefined);
   }
 
+  logActivity({
+    category: 'customer',
+    action: decision === 'approve' ? `CUSTOMER_REQ_${reqType.toUpperCase()}_ACC` : `CUSTOMER_REQ_${reqType.toUpperCase()}_REJECT`,
+    description: `${user.fullName} ${decision === 'approve' ? 'menyetujui' : 'menolak'} pengajuan ${reqType} pelanggan "${record.name}".`,
+    req,
+    targetType: 'customer_request',
+    targetId: record.id,
+    targetLabel: record.name,
+    status: decision === 'approve' ? 'success' : 'warning',
+    metadata: { reqType, decision, decisionNote: decisionNote || undefined },
+  });
   saveDb();
   res.json(formatCustomerRequestView(record));
 });
@@ -2359,6 +3104,17 @@ app.post('/api/customers/:id/network-status', requireAuth, requireSuperUser, (re
     customer.id
   );
 
+  logActivity({
+    category: 'network',
+    action: action === 'putus' ? 'NETWORK_DISCONNECT_DIRECT' : 'NETWORK_RECONNECT_DIRECT',
+    description: `${user.fullName} ${action === 'putus' ? 'memutus' : 'menyambungkan kembali'} jaringan ${customer.name} (${customer.code}).`,
+    req,
+    targetType: 'customer',
+    targetId: customer.id,
+    targetLabel: `${customer.name} (${customer.code})`,
+    status: action === 'putus' ? 'warning' : 'success',
+    metadata: { action, note },
+  });
   saveDb();
   res.json(formatCustomerView(customer, getCurrentPeriod()));
 });
@@ -2483,6 +3239,16 @@ app.post('/api/payments', requireAuth, (req, res) => {
       );
     }
   }
+  logActivity({
+    category: 'payment',
+    action: 'PAYMENT_CREATE',
+    description: `Mencatat pembayaran ${payment.receiptNumber} sebesar Rp ${amount.toLocaleString('id-ID')} (${method}) untuk ${customer.name} periode ${period}.`,
+    req,
+    targetType: 'payment',
+    targetId: payment.id,
+    targetLabel: `${payment.receiptNumber} · ${customer.name}`,
+    metadata: { amount, method, period, hasProof: Boolean(proofFile) },
+  });
   saveDb();
 
   res.status(201).json(formatPaymentView(payment));
@@ -2502,6 +3268,17 @@ app.delete('/api/payments/:id', requireAuth, (req, res) => {
   }
   removeUploadedFile(payment.proofFile);
   db.payments.splice(idx, 1);
+  logActivity({
+    category: 'payment',
+    action: 'PAYMENT_DELETE',
+    description: `Menghapus pembayaran ${payment.receiptNumber} sebesar Rp ${payment.amount.toLocaleString('id-ID')} periode ${payment.period}.`,
+    req,
+    targetType: 'payment',
+    targetId: payment.id,
+    targetLabel: payment.receiptNumber,
+    status: 'warning',
+    metadata: { amount: payment.amount, period: payment.period },
+  });
   saveDb();
   res.json({ message: 'Pembayaran berhasil dihapus.' });
 });
@@ -2578,6 +3355,16 @@ app.post('/api/network-requests', requireAuth, (req, res) => {
     );
   }
 
+  logActivity({
+    category: 'network',
+    action: type === 'putus' ? 'NETWORK_REQ_DISCONNECT' : 'NETWORK_REQ_RECONNECT',
+    description: `${user.fullName} mengajukan ${type === 'putus' ? 'pemutusan' : 'penyambungan kembali'} jaringan ${customer.name} (${customer.code}).`,
+    req,
+    targetType: 'network_request',
+    targetId: requestRecord.id,
+    targetLabel: `${customer.name} (${customer.code})`,
+    metadata: { type, reason },
+  });
   saveDb();
   res.status(201).json(formatRequestView(requestRecord));
 });
@@ -2646,6 +3433,17 @@ app.post('/api/network-requests/:id/decide', requireAuth, requireSuperUser, (req
     );
   }
 
+  logActivity({
+    category: 'network',
+    action: decision === 'approve' ? `NETWORK_REQ_${requestRecord.type.toUpperCase()}_ACC` : `NETWORK_REQ_${requestRecord.type.toUpperCase()}_REJECT`,
+    description: `${user.fullName} ${decision === 'approve' ? 'menyetujui' : 'menolak'} pengajuan ${requestRecord.type} jaringan ${label}.`,
+    req,
+    targetType: 'network_request',
+    targetId: requestRecord.id,
+    targetLabel: label,
+    status: decision === 'approve' ? 'success' : 'warning',
+    metadata: { type: requestRecord.type, decision, decisionNote: decisionNote || undefined },
+  });
   saveDb();
   res.json(formatRequestView(requestRecord));
 });
@@ -2736,6 +3534,14 @@ app.post('/api/notifications/test', requireAuth, (req, res) => {
     `Pengujian notifikasi untuk akun ${user.fullName} (@${user.username}) berhasil. Sistem pemberitahuan berjalan normal.`,
     'info'
   );
+  logActivity({
+    category: 'system',
+    action: 'NOTIFICATION_TEST',
+    description: `${user.fullName} mengirim pengujian notifikasi perangkat.`,
+    req,
+    targetType: 'notification',
+    targetId: notif.id,
+  });
   saveDb();
   res.status(201).json(notif);
 });
@@ -2762,6 +3568,104 @@ app.post('/api/notifications/read-all', requireAuth, (req, res) => {
   }
   if (changed) saveDb();
   res.json({ ok: true, unreadCount: 0 });
+});
+
+// Web Push Notifications (strictly scoped to the authenticated user!)
+app.get('/api/push/public-key', requireAuth, (_req, res) => {
+  res.json({ publicKey: VAPID_KEYS.publicKey, supported: true });
+});
+
+app.get('/api/push/status', requireAuth, (req, res) => {
+  const user = req.user!;
+  const endpoint = cleanText(req.query.endpoint, 2048);
+  const mine = db.pushSubscriptions.filter((s) => s.userId === user.id);
+  const hasEndpoint = endpoint ? mine.some((s) => s.endpoint === endpoint) : false;
+  res.json({ subscribedCount: mine.length, hasEndpoint });
+});
+
+app.post('/api/push/subscribe', requireAuth, (req, res) => {
+  const user = req.user!;
+  const body = (req.body || {}) as {
+    subscription?: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
+    isStandalone?: unknown;
+  };
+  const sub = body.subscription;
+  if (!sub || !isValidPushEndpoint(sub.endpoint)) {
+    res.status(400).json({ error: 'Endpoint Web Push tidak valid.' });
+    return;
+  }
+  const p256dh = typeof sub.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+  const authKey = typeof sub.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+  if (!p256dh || !authKey || p256dh.length > 512 || authKey.length > 512) {
+    res.status(400).json({ error: 'Kunci enkripsi Web Push tidak lengkap.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const userAgent = cleanText(req.headers['user-agent'], 260);
+  const isStandalone = Boolean(body.isStandalone);
+
+  // Deduplicate by endpoint and ALWAYS bind to the currently logged-in user
+  // so account switching on the same device never leaks notifications.
+  const existing = db.pushSubscriptions.find((s) => s.endpoint === sub.endpoint);
+  if (existing) {
+    existing.userId = user.id;
+    existing.keys = { p256dh, auth: authKey };
+    existing.userAgent = userAgent;
+    existing.isStandalone = isStandalone;
+    existing.updatedAt = now;
+  } else {
+    db.pushSubscriptions.push({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      endpoint: sub.endpoint,
+      keys: { p256dh, auth: authKey },
+      userAgent,
+      isStandalone,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  // Keep subscription store bounded per user (latest 12 devices)
+  const userSubs = db.pushSubscriptions.filter((s) => s.userId === user.id);
+  if (userSubs.length > 12) {
+    const removeIds = new Set(
+      userSubs
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(12)
+        .map((s) => s.id)
+    );
+    db.pushSubscriptions = db.pushSubscriptions.filter((s) => !removeIds.has(s.id));
+  }
+  logActivity({
+    category: 'system',
+    action: 'PUSH_SUBSCRIBE',
+    description: `${user.fullName} mengaktifkan langganan Web Push di perangkat${isStandalone ? ' (PWA)' : ''}.`,
+    req,
+    targetType: 'push',
+    metadata: { isStandalone },
+  });
+  saveDb();
+  res.status(201).json({
+    ok: true,
+    subscribedCount: db.pushSubscriptions.filter((s) => s.userId === user.id).length,
+  });
+});
+
+app.post('/api/push/unsubscribe', requireAuth, (req, res) => {
+  const user = req.user!;
+  const body = (req.body || {}) as { endpoint?: unknown };
+  const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+  const before = db.pushSubscriptions.length;
+  if (endpoint) {
+    db.pushSubscriptions = db.pushSubscriptions.filter(
+      (s) => !(s.userId === user.id && s.endpoint === endpoint)
+    );
+  }
+  if (db.pushSubscriptions.length !== before) {
+    saveDb();
+  }
+  res.json({ ok: true });
 });
 
 // Member rankings (anonymizes other members when requested by a Member to keep data strictly private!)
@@ -3419,6 +4323,16 @@ app.post('/api/member-reports', requireAuth, (req, res) => {
       'laporan'
     );
   }
+  logActivity({
+    category: 'report',
+    action: 'MEMBER_REPORT_SUBMIT',
+    description: `${user.fullName} mengirim laporan ${report.reportNumber} (${report.label}) sebesar Rp ${built.summary.totalRevenue.toLocaleString('id-ID')}.`,
+    req,
+    targetType: 'report',
+    targetId: report.id,
+    targetLabel: report.reportNumber,
+    metadata: { type, periodKey: built.key, totalRevenue: built.summary.totalRevenue },
+  });
   saveDb();
   res.status(201).json(formatMemberReportView(report));
 });
@@ -3444,6 +4358,15 @@ app.post('/api/member-reports/:id/ack', requireAuth, requireSuperUser, (req, res
       'laporan'
     );
   }
+  logActivity({
+    category: 'report',
+    action: 'MEMBER_REPORT_ACK',
+    description: `${user.fullName} mengonfirmasi laporan ${report.reportNumber} (${report.label}).`,
+    req,
+    targetType: 'report',
+    targetId: report.id,
+    targetLabel: report.reportNumber,
+  });
   saveDb();
   res.json(formatMemberReportView(report));
 });
@@ -3545,6 +4468,15 @@ app.post('/api/messages', requireAuth, (req, res) => {
   } else if (targetMemberId !== user.id) {
     addNotification(targetMemberId, `Balasan Super User`, body.slice(0, 140), 'pesan');
   }
+  logActivity({
+    category: 'message',
+    action: 'MESSAGE_SEND',
+    description: `${user.fullName} mengirim pesan chat ke ${user.role === 'super_user' ? 'Member' : 'Super User'}.`,
+    req,
+    targetType: 'message',
+    targetId: msg.id,
+    metadata: { length: body.length, hasReportRef: Boolean(msg.reportId) },
+  });
   saveDb();
   res.status(201).json(msg);
 });
@@ -3907,6 +4839,16 @@ app.post('/api/expenses', requireAuth, requireSuperUser, (req, res) => {
     updatedAt: now,
   };
   db.expenses.push(record);
+  logActivity({
+    category: 'expense',
+    action: 'EXPENSE_CREATE',
+    description: `Mencatat pengeluaran ${record.voucherNumber} (${record.title}) sebesar Rp ${record.totalAmount.toLocaleString('id-ID')}.`,
+    req,
+    targetType: 'expense',
+    targetId: record.id,
+    targetLabel: `${record.voucherNumber} · ${record.title}`,
+    metadata: { totalAmount: record.totalAmount, accountCode: record.accountCode, method: record.method },
+  });
   saveDb();
   res.status(201).json(formatExpenseView(record));
 });
@@ -3970,6 +4912,16 @@ app.put('/api/expenses/:id', requireAuth, requireSuperUser, (req, res) => {
   record.notes = cleanText(req.body?.notes ?? record.notes, 400);
   record.updatedAt = new Date().toISOString();
 
+  logActivity({
+    category: 'expense',
+    action: 'EXPENSE_UPDATE',
+    description: `Memperbarui pengeluaran ${record.voucherNumber} (${record.title}) sebesar Rp ${record.totalAmount.toLocaleString('id-ID')}.`,
+    req,
+    targetType: 'expense',
+    targetId: record.id,
+    targetLabel: `${record.voucherNumber} · ${record.title}`,
+    metadata: { totalAmount: record.totalAmount, accountCode: record.accountCode },
+  });
   saveDb();
   res.json(formatExpenseView(record));
 });
@@ -3982,6 +4934,17 @@ app.delete('/api/expenses/:id', requireAuth, requireSuperUser, (req, res) => {
   }
   const [removed] = db.expenses.splice(idx, 1);
   if (removed.receiptPhotoFile) removeUploadedFile(removed.receiptPhotoFile);
+  logActivity({
+    category: 'expense',
+    action: 'EXPENSE_DELETE',
+    description: `Menghapus pengeluaran ${removed.voucherNumber} (${removed.title}) sebesar Rp ${removed.totalAmount.toLocaleString('id-ID')}.`,
+    req,
+    targetType: 'expense',
+    targetId: removed.id,
+    targetLabel: `${removed.voucherNumber} · ${removed.title}`,
+    status: 'warning',
+    metadata: { totalAmount: removed.totalAmount },
+  });
   saveDb();
   res.json({ ok: true });
 });
@@ -4642,9 +5605,529 @@ app.get('/api/accounting/export', requireAuth, requireSuperUser, (req, res) => {
   res.send('\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n'));
 });
 
+// =========================================================================
+// Super User: Detailed Activity Logs (strictly Super User only!)
+// =========================================================================
+app.get('/api/activity-logs', requireAuth, requireSuperUser, (req, res) => {
+  const category = cleanText(req.query.category, 32);
+  const actorId = cleanText(req.query.actorId, 80);
+  const status = cleanText(req.query.status, 16);
+  const q = cleanText(req.query.q, 120).toLowerCase();
+  const limitRaw = Number(req.query.limit || 300);
+  const limit = Number.isFinite(limitRaw) ? Math.min(1000, Math.max(10, Math.round(limitRaw))) : 300;
+
+  const nonDevLogs = db.activityLogs.filter(
+    (a) => a.category !== 'developer' && a.actorRole !== 'developer'
+  );
+  let items = nonDevLogs;
+  if (category && category !== 'all') {
+    items = items.filter((a) => a.category === category);
+  }
+  if (actorId && actorId !== 'all') {
+    items = items.filter((a) => a.actorId === actorId || a.actorUsername === actorId);
+  }
+  if (status === 'success' || status === 'warning' || status === 'error') {
+    items = items.filter((a) => a.status === status);
+  }
+  if (q) {
+    items = items.filter(
+      (a) =>
+        a.description.toLowerCase().includes(q) ||
+        a.action.toLowerCase().includes(q) ||
+        a.actorName.toLowerCase().includes(q) ||
+        a.actorUsername.toLowerCase().includes(q) ||
+        (a.targetLabel || '').toLowerCase().includes(q) ||
+        a.ip.toLowerCase().includes(q)
+    );
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const summary = {
+    total: nonDevLogs.length,
+    todayCount: nonDevLogs.filter((a) => a.timestamp.startsWith(today)).length,
+    warningOrErrorCount: nonDevLogs.filter((a) => a.status !== 'success').length,
+    uniqueActors: new Set(nonDevLogs.map((a) => a.actorUsername)).size,
+  };
+
+  res.json({ items: items.slice(0, limit), totalMatched: items.length, summary });
+});
+
+app.get('/api/activity-logs/export', requireAuth, requireSuperUser, (req, res) => {
+  const category = cleanText(req.query.category, 32);
+  const actorId = cleanText(req.query.actorId, 80);
+  const q = cleanText(req.query.q, 120).toLowerCase();
+
+  let items = db.activityLogs.filter(
+    (a) => a.category !== 'developer' && a.actorRole !== 'developer'
+  );
+  if (category && category !== 'all') {
+    items = items.filter((a) => a.category === category);
+  }
+  if (actorId && actorId !== 'all') {
+    items = items.filter((a) => a.actorId === actorId || a.actorUsername === actorId);
+  }
+  if (q) {
+    items = items.filter(
+      (a) =>
+        a.description.toLowerCase().includes(q) ||
+        a.action.toLowerCase().includes(q) ||
+        a.actorName.toLowerCase().includes(q) ||
+        a.actorUsername.toLowerCase().includes(q) ||
+        (a.targetLabel || '').toLowerCase().includes(q)
+    );
+  }
+
+  const rows: unknown[][] = [
+    ['Waktu (ISO)', 'Kategori', 'Aksi', 'Status', 'Nama Aktor', 'Username', 'Peran', 'Target', 'Deskripsi', 'IP', 'Perangkat'],
+    ...items.map((a) => [
+      a.timestamp,
+      a.category,
+      a.action,
+      a.status,
+      a.actorName,
+      a.actorUsername,
+      a.actorRole,
+      a.targetLabel || '-',
+      a.description,
+      a.ip,
+      a.deviceSummary,
+    ]),
+  ];
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="log-aktivitas-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send('\uFEFF' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n'));
+});
+
+// =========================================================================
+// Hidden Secret Developer Mode Endpoints (isolated in-memory Bearer session)
+// =========================================================================
+app.get('/api/dev/status', (_req, res) => {
+  const source = getActiveDevAuthSource();
+  const hasSuperUser = db.users.some((u) => u.role === 'super_user');
+  res.json({
+    needsSetup: source === 'none',
+    envConfigured: source === 'env',
+    hasSuperUser,
+  });
+});
+
+app.post('/api/dev/setup', (req, res) => {
+  const envCreds = getDevEnvCreds();
+  if (envCreds || db.devAccount) {
+    res.status(403).json({ error: 'Akun Mode Developer sudah dikonfigurasi.' });
+    return;
+  }
+
+  const username = normalizeUsername(req.body?.username);
+  const password = String(req.body?.password || '');
+  const superUserPassword = String(req.body?.superUserPassword || '');
+
+  if (!isValidUsername(username)) {
+    res.status(400).json({
+      error: 'Username developer 3–32 karakter (huruf kecil, angka, titik, _, atau -).',
+    });
+    return;
+  }
+  if (password.length < 8) {
+    res.status(400).json({ error: 'Password Mode Developer minimal 8 karakter.' });
+    return;
+  }
+
+  const superUsers = db.users.filter((u) => u.role === 'super_user' && u.isActive);
+  if (superUsers.length > 0) {
+    const matched = superUsers.some((su) =>
+      verifyPassword(superUserPassword, su.passwordSalt, su.passwordHash)
+    );
+    if (!matched) {
+      res.status(401).json({ error: 'Password Super User saat ini tidak cocok untuk verifikasi awal.' });
+      return;
+    }
+  }
+
+  const now = new Date().toISOString();
+  const { salt, hash } = hashPassword(password);
+  db.devAccount = {
+    username,
+    passwordSalt: salt,
+    passwordHash: hash,
+    createdAt: now,
+    lastLoginAt: now,
+  };
+  saveDb();
+
+  const sess = issueDevSession(username);
+  res.status(201).json({ token: sess.token, username, expiresAt: sess.expiresAt });
+});
+
+app.post('/api/dev/login', (req, res) => {
+  const now = Date.now();
+  const ip = getClientIp(req);
+  const attempt = devLoginAttempts.get(ip);
+
+  if (attempt && attempt.lockedUntil > now) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((attempt.lockedUntil - now) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+    res.status(429).json({
+      error: `Terlalu banyak percobaan gagal Mode Developer. Coba lagi dalam ${retryAfterSeconds} detik.`,
+      retryAfterSeconds,
+    });
+    return;
+  }
+
+  const username = normalizeUsername(req.body?.username);
+  const password = String(req.body?.password || '');
+  if (!username || !password) {
+    res.status(400).json({ error: 'Username dan password developer wajib diisi.' });
+    return;
+  }
+
+  const source = getActiveDevAuthSource();
+  const envCreds = getDevEnvCreds();
+  let ok = false;
+  if (source === 'env' && envCreds) {
+    ok =
+      safeEqualText(username, envCreds.username) &&
+      safeEqualText(password, envCreds.password);
+  } else if (source === 'db' && db.devAccount) {
+    ok =
+      safeEqualText(username, db.devAccount.username) &&
+      verifyPassword(password, db.devAccount.passwordSalt, db.devAccount.passwordHash);
+  } else {
+    res.status(400).json({ error: 'Mode Developer belum diaktifkan. Silakan lakukan aktivasi pertama.' });
+    return;
+  }
+
+  if (!ok) {
+    const prior = attempt && attempt.lockedUntil <= now && now - attempt.lastAttemptAt < 15 * 60 * 1000
+      ? attempt.failedAttempts
+      : 0;
+    const failedAttempts = prior + 1;
+    const lockedUntil = failedAttempts >= DEV_LOGIN_MAX_ATTEMPTS ? now + DEV_LOGIN_LOCKOUT_MS : 0;
+    devLoginAttempts.set(ip, { failedAttempts, lockedUntil, lastAttemptAt: now });
+    if (lockedUntil) {
+      res.setHeader('Retry-After', String(Math.ceil(DEV_LOGIN_LOCKOUT_MS / 1000)));
+      res.status(429).json({
+        error: 'Akses Mode Developer dikunci sementara 60 detik karena 5 kali gagal.',
+        retryAfterSeconds: Math.ceil(DEV_LOGIN_LOCKOUT_MS / 1000),
+      });
+      return;
+    }
+    res.status(401).json({
+      error: `Kredensial developer salah. Sisa ${DEV_LOGIN_MAX_ATTEMPTS - failedAttempts} percobaan.`,
+    });
+    return;
+  }
+
+  devLoginAttempts.delete(ip);
+  if (source === 'db' && db.devAccount) {
+    db.devAccount.lastLoginAt = new Date().toISOString();
+    saveDb();
+  }
+
+  const sess = issueDevSession(username);
+  res.json({ token: sess.token, username, expiresAt: sess.expiresAt });
+});
+
+app.post('/api/dev/logout', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    devSessions.delete(token);
+  }
+  res.json({ ok: true });
+});
+
+app.put('/api/dev/credentials', requireDevAuth, (req, res) => {
+  const source = getActiveDevAuthSource();
+  const envCreds = getDevEnvCreds();
+  if (source === 'none') {
+    res.status(404).json({ error: 'Akun Mode Developer belum dikonfigurasi.' });
+    return;
+  }
+
+  const currentPassword = String(req.body?.currentPassword || '');
+  const rawNewUsername = req.body?.newUsername;
+  const newPassword = String(req.body?.newPassword || '');
+
+  if (!currentPassword) {
+    res.status(400).json({ error: 'Password saat ini wajib diisi untuk konfirmasi.' });
+    return;
+  }
+
+  const currentValid =
+    source === 'env' && envCreds
+      ? safeEqualText(currentPassword, envCreds.password)
+      : Boolean(
+          db.devAccount &&
+            verifyPassword(currentPassword, db.devAccount.passwordSalt, db.devAccount.passwordHash)
+        );
+
+  if (!currentValid) {
+    res.status(400).json({ error: 'Password saat ini tidak sesuai.' });
+    return;
+  }
+
+  const prevUsername =
+    source === 'env' && envCreds ? envCreds.username : db.devAccount!.username;
+  const nextUsername =
+    rawNewUsername !== undefined && String(rawNewUsername).trim() !== ''
+      ? normalizeUsername(rawNewUsername)
+      : prevUsername;
+
+  if (!isValidUsername(nextUsername)) {
+    res.status(400).json({
+      error: 'Username baru harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau strip).',
+    });
+    return;
+  }
+
+  if (newPassword && newPassword.length < 8) {
+    res.status(400).json({ error: 'Password baru minimal 8 karakter.' });
+    return;
+  }
+
+  const usernameChanged = nextUsername !== prevUsername;
+  const passwordChanged = newPassword.length > 0;
+
+  if (!usernameChanged && !passwordChanged) {
+    res.status(400).json({ error: 'Tidak ada perubahan username atau password yang dimasukkan.' });
+    return;
+  }
+
+  const now = new Date().toISOString();
+  const passwordToHash = passwordChanged ? newPassword : currentPassword;
+  if (source === 'env' || !db.devAccount) {
+    const { salt, hash } = hashPassword(passwordToHash);
+    db.devAccount = {
+      username: nextUsername,
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: now,
+      lastLoginAt: now,
+      overridesEnv: Boolean(envCreds),
+    };
+  } else {
+    db.devAccount.username = nextUsername;
+    if (passwordChanged) {
+      const { salt, hash } = hashPassword(newPassword);
+      db.devAccount.passwordSalt = salt;
+      db.devAccount.passwordHash = hash;
+    }
+    db.devAccount.overridesEnv = Boolean(envCreds) || db.devAccount.overridesEnv;
+    db.devAccount.lastLoginAt = now;
+  }
+
+  // Rotate all developer sessions so any other active session is revoked immediately
+  devSessions.clear();
+  const sess = issueDevSession(nextUsername);
+
+  const changeParts: string[] = [];
+  if (usernameChanged) changeParts.push(`username (@${prevUsername} → @${nextUsername})`);
+  if (passwordChanged) changeParts.push('password');
+
+  saveDb();
+
+  res.json({
+    ok: true,
+    username: nextUsername,
+    token: sess.token,
+    expiresAt: sess.expiresAt,
+    message: `Berhasil memperbarui ${changeParts.join(' dan ')} Mode Developer.`,
+  });
+});
+
+app.get('/api/dev/dashboard', requireDevAuth, (_req, res) => {
+  const mem = process.memoryUsage();
+  let dbSizeBytes = 0;
+  try {
+    if (fs.existsSync(DB_FILE)) {
+      dbSizeBytes = fs.statSync(DB_FILE).size;
+    }
+  } catch {
+    dbSizeBytes = 0;
+  }
+  const activeSource = getActiveDevAuthSource();
+  const payload: DevDashboardData = {
+    server: {
+      uptimeSeconds: Math.floor(process.uptime()),
+      startedAt: SERVER_STARTED_AT,
+      nodeVersion: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      pid: process.pid,
+      memory: {
+        rssBytes: mem.rss,
+        heapUsedBytes: mem.heapUsed,
+        heapTotalBytes: mem.heapTotal,
+        externalBytes: mem.external,
+      },
+      dbSizeBytes,
+      envMode: process.env.NODE_ENV || 'development',
+      vapidReady: Boolean(VAPID_KEYS?.publicKey),
+      devAccountSource: activeSource === 'env' ? 'env' : 'db',
+      devAccountLastLoginAt: db.devAccount?.lastLoginAt || null,
+    },
+    counts: {
+      users: db.users.length,
+      superUsers: db.users.filter((u) => u.role === 'super_user').length,
+      members: db.users.filter((u) => u.role === 'member').length,
+      packages: db.packages.length,
+      customers: db.customers.length,
+      customerRequests: db.customerRequests.length,
+      payments: db.payments.length,
+      expenses: db.expenses.length,
+      networkRequests: db.networkRequests.length,
+      networkLogs: db.networkLogs.length,
+      memberReports: db.memberReports.length,
+      messages: db.messages.length,
+      notifications: db.notifications.length,
+      pushSubscriptions: db.pushSubscriptions.length,
+      activityLogs: db.activityLogs.length,
+      errorLogs: db.errorLogs.length,
+    },
+    apiMetrics: {
+      totalRequests: apiTelemetry.totalRequests,
+      status2xx: apiTelemetry.status2xx,
+      status4xx: apiTelemetry.status4xx,
+      status5xx: apiTelemetry.status5xx,
+      avgLatencyMs:
+        apiTelemetry.latencyCount > 0
+          ? Number((apiTelemetry.latencySumMs / apiTelemetry.latencyCount).toFixed(1))
+          : 0,
+      maxLatencyMs: apiTelemetry.maxLatencyMs,
+      lastRequestAt: apiTelemetry.lastRequestAt,
+    },
+    errorBreakdown: {
+      total: db.errorLogs.length,
+      fatal: db.errorLogs.filter((e) => e.level === 'fatal').length,
+      error: db.errorLogs.filter((e) => e.level === 'error').length,
+      warn: db.errorLogs.filter((e) => e.level === 'warn').length,
+      server: db.errorLogs.filter((e) => e.source === 'server').length,
+      client: db.errorLogs.filter((e) => e.source === 'client').length,
+    },
+    activeSessions: {
+      developerSessions: devSessions.size,
+    },
+  };
+  res.json(payload);
+});
+
+app.get('/api/dev/errors', requireDevAuth, (req, res) => {
+  const level = cleanText(req.query.level, 16);
+  const source = cleanText(req.query.source, 16);
+  const q = cleanText(req.query.q, 120).toLowerCase();
+  const limitRaw = Number(req.query.limit || 200);
+  const limit = Number.isFinite(limitRaw) ? Math.min(500, Math.max(10, Math.round(limitRaw))) : 200;
+
+  let items = db.errorLogs;
+  if (level === 'error' || level === 'warn' || level === 'fatal') {
+    items = items.filter((e) => e.level === level);
+  }
+  if (source === 'server' || source === 'client') {
+    items = items.filter((e) => e.source === source);
+  }
+  if (q) {
+    items = items.filter(
+      (e) =>
+        e.message.toLowerCase().includes(q) ||
+        (e.stack || '').toLowerCase().includes(q) ||
+        (e.route || '').toLowerCase().includes(q) ||
+        (e.actorUsername || '').toLowerCase().includes(q)
+    );
+  }
+  res.json({ items: items.slice(0, limit), totalMatched: items.length, totalStored: db.errorLogs.length });
+});
+
+app.delete('/api/dev/errors', requireDevAuth, (_req, res) => {
+  const cleared = db.errorLogs.length;
+  db.errorLogs = [];
+  saveDb();
+  res.json({ ok: true, cleared });
+});
+
+app.get('/api/dev/activity', requireDevAuth, (req, res) => {
+  const q = cleanText(req.query.q, 120).toLowerCase();
+  const category = cleanText(req.query.category, 32);
+  let items = db.activityLogs;
+  if (category && category !== 'all') {
+    items = items.filter((a) => a.category === category);
+  }
+  if (q) {
+    items = items.filter(
+      (a) =>
+        a.description.toLowerCase().includes(q) ||
+        a.action.toLowerCase().includes(q) ||
+        a.actorUsername.toLowerCase().includes(q) ||
+        a.actorName.toLowerCase().includes(q)
+    );
+  }
+  res.json({ items: items.slice(0, 400), totalMatched: items.length });
+});
+
+// Rate-limited client error telemetry intake (strictly sanitized & bounded)
+app.post('/api/dev/client-error', (req, res) => {
+  const now = Date.now();
+  const ip = getClientIp(req);
+  const bucket = clientErrorLimiter.get(ip);
+  if (!bucket || bucket.resetAt <= now) {
+    clientErrorLimiter.set(ip, { count: 1, resetAt: now + 60_000 });
+  } else {
+    bucket.count += 1;
+    if (bucket.count > 25) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+  }
+
+  const body = (req.body || {}) as Record<string, unknown>;
+  const rawLevel = String(body.level || 'error');
+  const level: ErrorLogLevel = rawLevel === 'warn' || rawLevel === 'fatal' ? rawLevel : 'error';
+  const message = String(body.message || '').trim().slice(0, 600);
+  if (!message) {
+    res.status(400).json({ ok: false });
+    return;
+  }
+
+  logError({
+    level,
+    source: 'client',
+    message,
+    stack: typeof body.stack === 'string' ? body.stack.slice(0, 4000) : null,
+    route: typeof body.route === 'string' ? body.route.slice(0, 200) : null,
+    method: typeof body.component === 'string' ? body.component.slice(0, 40) : 'UI',
+    req,
+    metadata:
+      body.meta && typeof body.meta === 'object'
+        ? (body.meta as Record<string, unknown>)
+        : undefined,
+    persist: true,
+  });
+
+  res.status(201).json({ ok: true });
+});
+
 // Unknown API routes return JSON 404
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+});
+
+// Centralized Express error handler (captures stack traces privately without leaking to clients)
+app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  (req as express.Request & { _errorLogged?: boolean })._errorLogged = true;
+  logError({
+    level: 'error',
+    source: 'server',
+    message: err?.message || 'Internal Server Error',
+    stack: err?.stack || null,
+    route: req.path,
+    method: req.method,
+    statusCode: 500,
+    req,
+    persist: true,
+  });
+  if (!res.headersSent) {
+    res.status(500).json({ error: 'Terjadi gangguan pada server. Detail teknis telah dicatat.' });
+  }
 });
 
 async function startServer(): Promise<void> {

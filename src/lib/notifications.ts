@@ -1,9 +1,175 @@
+import { apiRequest } from './api';
+
 export interface NotificationPrefs {
   desktopEnabled: boolean;
   soundEnabled: boolean;
 }
 
+export interface WebPushResult {
+  ok: boolean;
+  subscribed: boolean;
+  reason?: string;
+}
+
 const PREFS_KEY = 'netkelola_notification_prefs';
+
+export function isWebPushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  );
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function getServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | undefined> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3500)),
+    ]);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function getCurrentPushEndpoint(): Promise<string | null> {
+  if (!isWebPushSupported()) return null;
+  const reg = await getServiceWorkerRegistration();
+  if (!reg?.pushManager) return null;
+  try {
+    const sub = await reg.pushManager.getSubscription();
+    return sub?.endpoint ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function registerSubscriptionWithServer(sub: PushSubscription): Promise<boolean> {
+  try {
+    await apiRequest<{ ok: boolean; subscribedCount: number }>('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        subscription: sub.toJSON(),
+        isStandalone: isStandaloneMode(),
+      }),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function subscribeToWebPush(): Promise<WebPushResult> {
+  if (!isWebPushSupported()) {
+    return { ok: false, subscribed: false, reason: 'Perangkat/browser belum mendukung Web Push.' };
+  }
+  if (window.Notification.permission !== 'granted') {
+    return { ok: false, subscribed: false, reason: 'Izin notifikasi perangkat belum diberikan.' };
+  }
+  const reg = await getServiceWorkerRegistration();
+  if (!reg?.pushManager) {
+    return { ok: false, subscribed: false, reason: 'Service Worker belum siap untuk Web Push.' };
+  }
+  try {
+    const { publicKey } = await apiRequest<{ publicKey: string; supported: boolean }>(
+      '/api/push/public-key'
+    );
+    if (!publicKey) {
+      return { ok: false, subscribed: false, reason: 'Kunci Web Push server belum tersedia.' };
+    }
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+    const saved = await registerSubscriptionWithServer(sub);
+    if (!saved) {
+      return { ok: false, subscribed: false, reason: 'Gagal menyimpan langganan push ke server.' };
+    }
+    return { ok: true, subscribed: true };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      subscribed: false,
+      reason: err instanceof Error ? err.message : 'Gagal mengaktifkan Web Push.',
+    };
+  }
+}
+
+export async function syncExistingWebPushSubscription(): Promise<WebPushResult> {
+  if (!isWebPushSupported()) {
+    return { ok: false, subscribed: false };
+  }
+  if (window.Notification.permission !== 'granted') {
+    return { ok: false, subscribed: false };
+  }
+  const reg = await getServiceWorkerRegistration();
+  if (!reg?.pushManager) {
+    return { ok: false, subscribed: false };
+  }
+  try {
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      const saved = await registerSubscriptionWithServer(existing);
+      return { ok: saved, subscribed: saved };
+    }
+    // Automatically enroll installed (standalone) apps when permission is already granted
+    if (isStandaloneMode()) {
+      return subscribeToWebPush();
+    }
+    return { ok: true, subscribed: false };
+  } catch {
+    return { ok: false, subscribed: false };
+  }
+}
+
+export async function unlinkWebPushFromCurrentUser(): Promise<void> {
+  try {
+    const endpoint = await getCurrentPushEndpoint();
+    if (!endpoint) return;
+    await apiRequest('/api/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    });
+  } catch {
+    // Best-effort cleanup on logout
+  }
+}
+
+export async function unsubscribeFromWebPush(): Promise<void> {
+  if (!isWebPushSupported()) return;
+  try {
+    const reg = await getServiceWorkerRegistration();
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub) {
+      await apiRequest('/api/push/unsubscribe', {
+        method: 'POST',
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+      }).catch(() => null);
+      await sub.unsubscribe().catch(() => null);
+    }
+  } catch {
+    // Ignore unsubscribe errors
+  }
+}
 
 export function isStandaloneMode(): boolean {
   if (typeof window === 'undefined') return false;

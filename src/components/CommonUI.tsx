@@ -32,7 +32,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px] print-modal-backdrop"
+      className="nk-backdrop-enter fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 p-0 pt-10 backdrop-blur-[2px] sm:items-center sm:p-4 print-modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -41,26 +41,27 @@ export function Modal({
       }}
     >
       <div
-        className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl print-receipt-sheet ${maxWidthClass} ${sheetClassName}`}
+        className={`nk-modal-enter flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:max-h-[90dvh] sm:rounded-xl print-receipt-sheet ${maxWidthClass} ${sheetClassName}`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-4 no-print">
+        <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-slate-300/80 sm:hidden no-print" aria-hidden="true" />
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4 no-print">
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900">{title}</h2>
             {subtitle && <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>}
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {headerRight}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
               aria-label="Tutup dialog"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
-        <div className="overflow-y-auto px-6 py-5">{children}</div>
+        <div className="overflow-y-auto px-4 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-5">{children}</div>
       </div>
     </div>
   );
@@ -88,12 +89,12 @@ export function ConfirmDialog({
   return (
     <Modal title={title} onClose={onCancel} maxWidthClass="max-w-md">
       <p className="text-sm leading-relaxed text-slate-600">{message}</p>
-      <div className="mt-6 flex items-center justify-end gap-2.5">
+      <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-2.5">
         <button
           type="button"
           onClick={onCancel}
           disabled={busy}
-          className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+          className="inline-flex min-h-[42px] items-center justify-center rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
         >
           Batal
         </button>
@@ -101,7 +102,7 @@ export function ConfirmDialog({
           type="button"
           onClick={onConfirm}
           disabled={busy}
-          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+          className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
             confirmVariant === 'danger'
               ? 'bg-rose-600 hover:bg-rose-700'
               : 'bg-emerald-600 hover:bg-emerald-700'
@@ -184,9 +185,9 @@ export function ToastBanner({
 }) {
   if (!toast) return null;
   return (
-    <div className="fixed bottom-5 right-5 z-[60] max-w-sm no-print">
+    <div className="nk-toast-enter fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-3 right-3 z-[60] sm:left-auto sm:right-5 sm:max-w-sm lg:bottom-5 no-print">
       <div
-        className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg ${
+        className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-lg ${
           toast.type === 'success'
             ? 'border-emerald-200 bg-white text-slate-900'
             : 'border-rose-200 bg-white text-rose-800'
@@ -244,7 +245,7 @@ export function EmptyState({
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
       {icon && (
-        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+        <div className="nk-float-gentle mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
           {icon}
         </div>
       )}
@@ -478,7 +479,7 @@ export function SearchableSelect({
             ref={popoverRef}
             style={popoverStyle}
             onKeyDown={handleKeyDown}
-            className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl"
+            className="nk-popover-enter flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl"
           >
             <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
               <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />

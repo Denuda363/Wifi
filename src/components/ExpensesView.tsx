@@ -638,8 +638,8 @@ export function ExpensesView({ period, onChangePeriod, onDataChanged, onNotify }
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-4 lg:col-span-1">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-5">
+        <div className="rounded-xl border border-slate-200 bg-white p-4 min-[420px]:col-span-2 lg:col-span-1">
           <div className="text-xs font-medium text-slate-500">Total Pengeluaran</div>
           <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-rose-700">
             {formatRupiah(stats.total)}

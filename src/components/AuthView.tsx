@@ -13,9 +13,10 @@ const LOCKOUT_TOTAL_SECONDS = 30;
 interface AuthViewProps {
   authStatus: AuthStatusResponse;
   onAuthenticated: (token: string, user: UserPublic) => void;
+  onSecretTrigger?: () => void;
 }
 
-export function AuthView({ authStatus, onAuthenticated }: AuthViewProps) {
+export function AuthView({ authStatus, onAuthenticated, onSecretTrigger }: AuthViewProps) {
   const isSetup = authStatus.needsSetup;
 
   const [username, setUsername] = useState(() => {
@@ -189,7 +190,7 @@ export function AuthView({ authStatus, onAuthenticated }: AuthViewProps) {
   }
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 lg:grid lg:grid-cols-12 items-stretch">
+    <div className="relative z-[1] min-h-screen w-full bg-transparent lg:grid lg:grid-cols-12 items-stretch">
       {/* Left architectural showcase */}
       <div className="relative hidden lg:col-span-6 lg:flex lg:flex-col lg:justify-between overflow-hidden bg-emerald-900">
         {!artworkFailed ? (
@@ -198,24 +199,41 @@ export function AuthView({ authStatus, onAuthenticated }: AuthViewProps) {
             alt="Ruang kerja modern dengan jaringan WiFi"
             referrerPolicy="no-referrer"
             onError={() => setArtworkFailed(true)}
-            className="absolute inset-0 h-full w-full object-cover"
+            className="nk-ken-burns absolute inset-0 h-full w-full object-cover"
           />
         ) : (
           <div className="absolute inset-0 bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-900" />
         )}
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/25 to-slate-950/30" />
+        <div
+          aria-hidden="true"
+          className="nk-ambient-orb pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-emerald-400/25 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="nk-login-ring pointer-events-none absolute bottom-20 right-12 h-56 w-56 rounded-full border border-emerald-200/45"
+        />
+        <div
+          aria-hidden="true"
+          className="nk-login-ring pointer-events-none absolute bottom-28 right-20 h-36 w-36 rounded-full border border-white/30"
+          style={{ animationDelay: '1.8s' }}
+        />
 
-        <div className="relative z-10 flex items-center gap-3 p-10">
+        <div className="nk-page-enter relative z-10 flex items-center gap-3 p-10">
           {authStatus.company.logoUrl && !logoFailed ? (
             <img
               src={authStatus.company.logoUrl}
               alt={authStatus.company.name}
               referrerPolicy="no-referrer"
+              onClick={onSecretTrigger}
               onError={() => setLogoFailed(true)}
-              className="h-10 w-10 rounded-lg bg-white object-contain p-1"
+              className="nk-icon-spring h-10 w-10 rounded-lg bg-white object-contain p-1 select-none"
             />
           ) : (
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-600 text-white">
+            <div
+              onClick={onSecretTrigger}
+              className="nk-icon-spring flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-600 text-white select-none"
+            >
               <Wifi className="h-5 w-5" />
             </div>
           )}
@@ -235,8 +253,8 @@ export function AuthView({ authStatus, onAuthenticated }: AuthViewProps) {
       </div>
 
       {/* Right auth form */}
-      <div className="flex min-h-screen flex-col items-center justify-center bg-white px-6 py-12 lg:col-span-6 lg:px-14">
-        <div className="w-full max-w-md">
+      <div className="flex min-h-screen flex-col items-center justify-center bg-transparent px-6 py-12 lg:col-span-6 lg:px-14">
+        <div className="nk-page-enter nk-stagger nk-3d-card-static w-full max-w-md rounded-2xl border border-white/80 bg-white/92 p-7 backdrop-blur-md sm:p-9">
           {/* Mobile brand mark */}
           <div className="mb-8 flex items-center gap-3 lg:hidden">
             {authStatus.company.logoUrl && !logoFailed ? (
@@ -244,11 +262,15 @@ export function AuthView({ authStatus, onAuthenticated }: AuthViewProps) {
                 src={authStatus.company.logoUrl}
                 alt={authStatus.company.name}
                 referrerPolicy="no-referrer"
+                onClick={onSecretTrigger}
                 onError={() => setLogoFailed(true)}
-                className="h-9 w-9 rounded-lg border border-slate-200 object-contain p-0.5"
+                className="h-9 w-9 rounded-lg border border-slate-200 object-contain p-0.5 select-none"
               />
             ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white">
+              <div
+                onClick={onSecretTrigger}
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white select-none"
+              >
                 <Wifi className="h-4 w-4" />
               </div>
             )}

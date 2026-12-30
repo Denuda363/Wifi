@@ -29,6 +29,7 @@ interface NotificationBellProps {
   unreadCount: number;
   prefs: NotificationPrefs;
   browserPermission: NotificationPermission | 'unsupported';
+  pushActive?: boolean;
   testingNotification?: boolean;
   openSignal?: number;
   onToggleDesktop: () => void;
@@ -46,6 +47,7 @@ export function NotificationBell({
   unreadCount,
   prefs,
   browserPermission,
+  pushActive = false,
   testingNotification = false,
   openSignal = 0,
   onToggleDesktop,
@@ -116,14 +118,14 @@ export function NotificationBell({
     ? createPortal(
         <>
           <div
-            className="fixed inset-0 z-[55] bg-slate-900/25 backdrop-blur-[1px] sm:bg-slate-900/10"
+            className="nk-backdrop-enter fixed inset-0 z-[55] bg-slate-900/25 backdrop-blur-[1px] sm:bg-slate-900/10"
             onClick={() => setOpen(false)}
             aria-hidden="true"
           />
           <div
             role="dialog"
             aria-label="Bar Notifikasi"
-            className="fixed left-3 right-3 top-[72px] z-[60] flex max-h-[calc(100vh-88px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:left-auto sm:right-6 sm:w-[420px]"
+            className="nk-popover-enter fixed left-2.5 right-2.5 top-[calc(70px+env(safe-area-inset-top))] z-[60] flex max-h-[calc(100dvh-92px-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:left-auto sm:right-6 sm:w-[420px]"
           >
             {/* Header bar */}
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 bg-white px-4 py-3.5 shrink-0">
@@ -140,6 +142,7 @@ export function NotificationBell({
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
                   {unreadCount > 0 ? `${unreadCount} belum dibaca` : 'Semua sudah dibaca'} · Khusus akun Anda
+                  {desktopActive && pushActive ? ' · Web Push aktif' : ''}
                 </p>
               </div>
               <div className="flex items-center gap-1 shrink-0">
@@ -180,8 +183,8 @@ export function NotificationBell({
                         {browserPermission === 'denied'
                           ? 'Aktifkan izin Notifikasi pada pengaturan situs di browser agar pemberitahuan muncul di HP/PC.'
                           : iosNeedsInstall
-                          ? 'Di iPhone/iPad, install ke Layar Utama terlebih dahulu agar notifikasi perangkat aktif.'
-                          : 'Izinkan agar pengajuan, pembayaran, dan status jaringan langsung muncul di bilah perangkat.'}
+                          ? 'Di iPhone/iPad, install ke Layar Utama terlebih dahulu agar Web Push perangkat aktif.'
+                          : 'Izinkan Web Push agar pengajuan, pembayaran, dan status jaringan muncul meski aplikasi ditutup.'}
                       </p>
                     </div>
                   </div>
@@ -234,7 +237,9 @@ export function NotificationBell({
                   >
                     <BellRing className="h-3 w-3" />
                     {desktopActive
-                      ? 'Notif Perangkat ON'
+                      ? pushActive
+                        ? 'Web Push ON'
+                        : 'Notif Perangkat ON'
                       : browserPermission === 'denied'
                       ? 'Diblokir'
                       : 'Izinkan Perangkat'}
@@ -342,7 +347,7 @@ export function NotificationBell({
         onClick={handleToggleOpen}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`relative inline-flex h-9 w-9 items-center justify-center rounded-lg border bg-white transition-colors ${
+        className={`nk-bell-trigger relative inline-flex h-9 w-9 items-center justify-center rounded-lg border bg-white transition-colors ${
           open
             ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-500/20'
             : unreadCount > 0
@@ -351,9 +356,12 @@ export function NotificationBell({
         }`}
         aria-label={`Notifikasi (${unreadCount} belum dibaca)`}
       >
-        {unreadCount > 0 ? <BellRing className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
+        {unreadCount > 0 ? <BellRing className="nk-bell-swing h-4 w-4" /> : <Bell className="h-4 w-4" />}
         {unreadCount > 0 && (
-          <span className="absolute -right-1 -top-1 flex min-w-[18px] items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-semibold leading-[18px] text-white tabular-nums shadow-xs">
+          <span
+            key={unreadCount}
+            className="nk-badge-pop absolute -right-1 -top-1 flex min-w-[18px] items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-semibold leading-[18px] text-white tabular-nums shadow-xs"
+          >
             {unreadCount > 99 ? '99+' : unreadCount}
           </span>
         )}

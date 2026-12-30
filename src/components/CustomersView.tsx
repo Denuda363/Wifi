@@ -200,7 +200,7 @@ export function CustomersView({
     <div className="space-y-5">
       {/* Top sub-tabs & primary CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 w-fit">
+        <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5">
           <button
             type="button"
             onClick={() => setSubTab('list')}
@@ -230,7 +230,7 @@ export function CustomersView({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {subTab === 'list' && (
             <button
               type="button"
@@ -309,7 +309,7 @@ export function CustomersView({
               </div>
 
               {/* Search */}
-              <div className="relative min-w-[220px] flex-1 sm:w-64 sm:flex-none">
+              <div className="relative w-full sm:w-64 sm:flex-none">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -326,7 +326,7 @@ export function CustomersView({
                   onChange={setMemberFilter}
                   ariaLabel="Filter berdasarkan Member"
                   searchPlaceholder="Cari member atau Super User..."
-                  className="min-w-[220px]"
+                  className="w-full sm:w-auto sm:min-w-[220px]"
                   options={[
                     { value: 'all', label: 'Semua Pengelola' },
                     {
@@ -347,7 +347,7 @@ export function CustomersView({
             </div>
 
             {/* Interactive segmented filter tabs */}
-            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 w-fit">
+            <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
               {filterTabs.map((tab) => (
                 <button
                   key={tab.key}

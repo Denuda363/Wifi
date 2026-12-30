@@ -115,7 +115,7 @@ export function MemberReportDetailPanel({
   );
 
   const kpiStrip = (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-3">
       <div className="rounded-xl border border-slate-200 bg-white p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-slate-500">Total Pemasukan</span>
@@ -621,7 +621,7 @@ export function MemberReportDetailPanel({
   const receivablesSection = (
     <div className="space-y-3">
       {summary.agingBuckets && summary.agingBuckets.length > 0 && (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
           {summary.agingBuckets.map((b) => {
             const isSelected = !printMode && bucketFilter === b.key;
             const isLate = b.key === 'd1_14' || b.key === 'd15_30' || b.key === 'd30_plus';

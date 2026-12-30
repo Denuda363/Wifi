@@ -1,8 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { MotionController } from './components/MotionController.tsx';
 import './firebase';
 import './index.css';
+import { installGlobalErrorCapture } from './lib/errorReporter';
+
+installGlobalErrorCapture();
 
 // Register service worker for cross-device PWA installability & device notifications
 if ('serviceWorker' in navigator) {
@@ -17,4 +21,9 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <>
+    <MotionController />
+    <App />
+  </>
+);

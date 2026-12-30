@@ -609,13 +609,13 @@ export function AccountingReportView({
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="text-xs font-medium text-slate-500">Total Pendapatan Usaha</div>
-                  <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700">
+                  <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700 break-words">
                     {formatRupiah(report.kpis.totalRevenue)}
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                     <span>{report.kpis.paymentCount} transaksi bayar</span>
                     <span>ARPU {formatRupiah(report.kpis.avgRevenuePerCustomer)}</span>
                   </div>
@@ -626,7 +626,7 @@ export function AccountingReportView({
                   <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-rose-700">
                     {formatRupiah(report.kpis.totalExpense)}
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                     <span>{report.kpis.expenseCount} voucher keluar</span>
                     <span>Rasio beban {report.kpis.expenseRatioPct.toFixed(1)}%</span>
                   </div>
@@ -648,7 +648,7 @@ export function AccountingReportView({
                   >
                     {formatRupiah(report.kpis.netProfit)}
                   </div>
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                     <span>Margin bersih {report.kpis.netMarginPct.toFixed(1)}%</span>
                     <span>vs {report.prevLabel}: {formatDiffPct(report.incomeStatement.netProfit, report.incomeStatement.prevNetProfit)}</span>
                   </div>
@@ -974,7 +974,7 @@ export function AccountingReportView({
           {/* TAB 3: ARUS KAS (CASH FLOW) */}
           {activeTab === 'cashflow' && (
             <div className="space-y-5">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="nk-kpi-stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="text-xs font-medium text-slate-500">Total Kas Masuk</div>
                   <div className="mt-1.5 font-mono text-lg font-bold tabular-nums text-emerald-700">
@@ -1402,7 +1402,7 @@ export function AccountingReportView({
           {/* TAB 6: PIUTANG USAHA (AR AGING) */}
           {activeTab === 'receivables' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
                 {report.receivableBuckets.map((b) => {
                   const selected = receivableBucketFilter === b.key;
                   const isLate = b.key === 'd1_14' || b.key === 'd15_30' || b.key === 'd30_plus';

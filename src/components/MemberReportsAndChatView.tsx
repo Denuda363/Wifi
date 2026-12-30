@@ -475,14 +475,14 @@ export function MemberReportsAndChatView({
                   {reports.length} laporan tersimpan
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
                 {isSuper && (
                   <SearchableSelect
                     value={filterMemberId}
                     onChange={setFilterMemberId}
                     ariaLabel="Filter laporan berdasarkan Member"
                     searchPlaceholder="Cari member..."
-                    className="min-w-[180px]"
+                    className="w-full sm:w-auto sm:min-w-[180px]"
                     buttonClassName="py-1.5 text-xs"
                     options={[
                       { value: 'all', label: 'Semua Member' },
@@ -500,7 +500,7 @@ export function MemberReportsAndChatView({
                   onChange={setFilterType}
                   ariaLabel="Filter jenis periode laporan"
                   searchPlaceholder="Cari periode..."
-                  className="min-w-[150px]"
+                  className="w-full sm:w-auto sm:min-w-[150px]"
                   buttonClassName="py-1.5 text-xs"
                   options={[
                     { value: 'all', label: 'Semua Periode' },
