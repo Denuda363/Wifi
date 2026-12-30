@@ -178,6 +178,11 @@ export default function App() {
   useEffect(() => {
     apiRequest<AuthStatusResponse>('/api/auth/status')
       .then((st) => {
+        if (!st || typeof st !== 'object' || !st.company) {
+          throw new Error(
+            'Respons server tidak valid. Pastikan backend Node.js (server.ts) aktif di alamat ini.'
+          );
+        }
         setAuthStatus(st);
         setBootError(null);
       })

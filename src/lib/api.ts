@@ -61,6 +61,12 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   if (contentType.includes('application/json')) {
     return (await res.json()) as T;
   }
+  if (path.startsWith('/api/') && contentType.includes('text/html')) {
+    throw new ApiError(
+      'Server backend API (/api) tidak aktif di hosting ini. Pastikan aplikasi dijalankan dengan server Node.js (server.ts), bukan hanya file statis.',
+      503
+    );
+  }
   return (await res.text()) as unknown as T;
 }
 
