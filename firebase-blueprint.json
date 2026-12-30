@@ -1,0 +1,764 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator marker document used by Firestore rules RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "CompanyProfile": {
+      "title": "CompanyProfile",
+      "description": "WiFi business identity, contact info, and receipt footer settings.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "receiptFooter": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata for NetKelola operators.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "role": {
+          "type": "string",
+          "enum": ["super_user", "member"]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "username", "fullName", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "UserPublicCard": {
+      "title": "UserPublicCard",
+      "description": "Non-PII display card separated from private phone/account details.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_.\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "username", "updatedAt"]
+    },
+    "WifiPackage": {
+      "title": "WifiPackage",
+      "description": "Internet bandwidth package catalog managed by Super User.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "speedMbps": {
+          "type": "number"
+        },
+        "price": {
+          "type": "number"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "speedMbps", "price", "isActive", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "WiFi subscriber record strictly isolated per owning Member or Admin.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "ktpNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "dueDay": {
+          "type": "integer"
+        },
+        "installedAt": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "networkStatus": {
+          "type": "string",
+          "enum": ["aktif", "diputus"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "packageId",
+        "name",
+        "phone",
+        "address",
+        "dueDay",
+        "networkStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomerRequest": {
+      "title": "CustomerRequest",
+      "description": "Member request to add, modify, or delete a customer record pending Super User approval.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["baru", "ubah", "hapus"]
+        },
+        "targetCustomerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "ktpNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "dueDay": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["menunggu", "disetujui", "ditolak"]
+        },
+        "decisionNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "decidedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "requestType", "packageId", "name", "status", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Recorded WiFi subscription payment tied to a customer and owning member.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiptNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-/]+$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "period": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["tunai", "transfer"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "recordedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paidAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "receiptNumber",
+        "customerId",
+        "period",
+        "amount",
+        "method",
+        "paidAt",
+        "createdAt"
+      ]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Detailed business expense voucher managed exclusively by Super User.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "voucherNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-/]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "period": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "accountCode": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}$"
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["aset", "pendapatan", "hpp", "beban", "pajak"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "vendor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "taxAmount": {
+          "type": "number"
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["tunai", "transfer"]
+        },
+        "referenceNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "voucherNumber",
+        "date",
+        "period",
+        "accountCode",
+        "accountType",
+        "title",
+        "totalAmount",
+        "method",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NetworkRequest": {
+      "title": "NetworkRequest",
+      "description": "Disconnect or reconnect request submitted by a member for Super User review.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["putus", "sambung"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["menunggu", "disetujui", "ditolak"]
+        },
+        "decisionNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "decidedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "customerId", "type", "reason", "status", "createdAt"]
+    },
+    "NetworkLog": {
+      "title": "NetworkLog",
+      "description": "Audit trail of customer network disconnect and reconnect actions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["putus", "sambung"]
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "customerId", "action", "actorName", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Strict per-recipient account notification item.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "info",
+            "putus",
+            "sambung",
+            "pengajuan",
+            "tolak",
+            "pelanggan",
+            "laporan",
+            "pesan",
+            "pembayaran"
+          ]
+        },
+        "relatedCustomerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientId", "title", "message", "kind", "isRead", "createdAt"]
+    },
+    "MemberReport": {
+      "title": "MemberReport",
+      "description": "Submitted periodic financial & operational report from a member to Super User.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-/]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["harian", "mingguan", "bulanan", "tahunan"]
+        },
+        "periodKey": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "totalRevenue": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["terkirim", "dikonfirmasi"]
+        },
+        "superUserReply": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "confirmedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "confirmedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "reportNumber", "type", "periodKey", "label", "totalRevenue", "status", "createdAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private chat message between a Member and Super User inside a member thread.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["super_user", "member"]
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "readBySuperUser": {
+          "type": "boolean"
+        },
+        "readByMember": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "senderId", "senderRole", "body", "readBySuperUser", "readByMember", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator lookup collection (read-only for admins, writes forbidden from clients)."
+    },
+    "/settings/company": {
+      "schema": { "$ref": "#/entities/CompanyProfile" },
+      "description": "Business profile and receipt footer settings."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account records isolated per owner or admin."
+    },
+    "/users/{userId}/public/card": {
+      "schema": { "$ref": "#/entities/UserPublicCard" },
+      "description": "Minimal non-PII profile card separated from private user fields."
+    },
+    "/wifiPackages/{packageId}": {
+      "schema": { "$ref": "#/entities/WifiPackage" },
+      "description": "Catalog of WiFi subscription packages."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer records isolated by owning member UID or admin."
+    },
+    "/customerRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CustomerRequest" },
+      "description": "Member requests to create, edit, or delete customers pending admin decision."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Monthly WiFi payment receipts isolated by owning member UID or admin."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Detailed expense vouchers restricted to Super User admins."
+    },
+    "/networkRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/NetworkRequest" },
+      "description": "Disconnect/reconnect requests submitted by members."
+    },
+    "/networkLogs/{logId}": {
+      "schema": { "$ref": "#/entities/NetworkLog" },
+      "description": "Immutable audit log of network status actions."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-recipient notification records strictly scoped to recipientId."
+    },
+    "/memberReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MemberReport" },
+      "description": "Periodic member operational & financial reports."
+    },
+    "/chatThreads/{threadOwnerId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private chat messages between a member thread owner and Super User."
+    }
+  }
+}

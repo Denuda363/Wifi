@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import './firebase';
 import './index.css';
 
 // Register service worker for cross-device PWA installability & device notifications
